@@ -6,10 +6,12 @@ typedef enum { MOTOR_DISABLED, MOTOR_READY, MOTOR_RUNNING,
 typedef enum { MOTOR_OK, MOTOR_PENDING, MOTOR_ERR_RANGE, MOTOR_ERR_HW,
   MOTOR_ERR_STATE, MOTOR_ERR_BRAKE, MOTOR_ERR_DISABLED, MOTOR_ERR_STOP,
   MOTOR_ERR_FAULT, MOTOR_ERR_USB, MOTOR_ERR_MANUAL_STOP,
-  MOTOR_ERR_DRIVE_ENABLED, MOTOR_ERR_DEBUG_ONLY } MotorResult;
+  MOTOR_ERR_DRIVE_ENABLED, MOTOR_ERR_DEBUG_ONLY, MOTOR_ERR_CALIBRATION,
+  MOTOR_ERR_FEEDBACK, MOTOR_ERR_GAIN, MOTOR_ERR_AUTO } MotorResult;
 typedef enum { MOTOR_NO_FAULT, MOTOR_FAULT_GPIO, MOTOR_FAULT_TIMER,
   MOTOR_FAULT_NO_SPEED, MOTOR_FAULT_SPEED, MOTOR_FAULT_USB,
-  MOTOR_FAULT_STOP_TIMEOUT, MOTOR_FAULT_COMM_OVERFLOW, MOTOR_FAULT_INIT } MotorFault;
+  MOTOR_FAULT_STOP_TIMEOUT, MOTOR_FAULT_COMM_OVERFLOW, MOTOR_FAULT_INIT,
+  MOTOR_FAULT_PID_CYCLE, MOTOR_FAULT_PID_RANGE } MotorFault;
 typedef struct {
   MotorState state;
   MotorFault fault;
@@ -21,6 +23,7 @@ void Motor_Init(void);
 void Motor_Service(uint8_t usbConnected);
 void Motor_RaiseFault(MotorFault fault);
 MotorResult Motor_SetPWM(uint32_t duty);
+MotorResult Motor_ApplyClosedLoopPWM(uint8_t duty);
 MotorResult Motor_SetDirection(uint32_t reverse);
 MotorResult Motor_SetBrake(uint32_t brake);
 MotorResult Motor_SetEnable(uint32_t enable);

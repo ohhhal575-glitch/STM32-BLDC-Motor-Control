@@ -29,6 +29,7 @@
 #include "motor_control.h"
 #include "motor_port.h"
 #include "motor_protocol.h"
+#include "motor_pid.h"
 #include "usbd_cdc_if.h"
 #include <stdio.h>
 
@@ -125,6 +126,7 @@ MotorSpeed_Init();
     Speed_Service();
     Motor_Service(CDC_IsConnected_FS());
     CDC_ServiceRx_FS();
+    MotorPid_Service(CDC_IsConnected_FS());
     Speed_Report();
     CDC_ServiceTx_FS();
   }
@@ -281,7 +283,7 @@ static void Speed_Report(void)
 {
   static MotorState lastState = MOTOR_DISABLED;
   static MotorFault lastFault = MOTOR_NO_FAULT;
-  char message[MOTOR_STATUS_CAPACITY];
+  static char message[MOTOR_STATUS_CAPACITY];
   uint16_t length;
   uint32_t nowMs = HAL_GetTick();
   const MotorData *m = Motor_GetData();

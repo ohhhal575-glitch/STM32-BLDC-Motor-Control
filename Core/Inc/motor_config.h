@@ -23,7 +23,12 @@
 #ifndef MOTOR_POLE_PAIRS
 #define MOTOR_POLE_PAIRS 2U
 #endif
+#ifndef MOTOR_PPR
 #define MOTOR_PPR (3U * MOTOR_POLE_PAIRS)
+#endif
+#if (MOTOR_PPR < 1U) || (MOTOR_PPR > 10000U)
+#error Invalid_motor_PPR
+#endif
 #ifndef MOTOR_FILTER_SAMPLES
 #define MOTOR_FILTER_SAMPLES 5U
 #endif

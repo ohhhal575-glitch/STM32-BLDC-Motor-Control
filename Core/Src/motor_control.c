@@ -2,6 +2,8 @@
 #include "motor_port.h"
 #include "motor_speed.h"
 #include "motor_config.h"
+#include "motor_pid.h"
+#include "motor_pid_config.h"
 #if MOTOR_DEBUG_MODE
 #include "motor_debug.h"
 #endif
@@ -13,6 +15,7 @@ static uint8_t lowTracking, usbOnline, usbTracking, usbLostTracking, restartNeed
 #endif
 static void DriveOff(void)
 {
+  MotorPid_Cancel();
   MotorPort_Enable(0U);
   motor.driveEnabled = motor.enableAllowed = 0U;
   motor.debugStopAck = 0U;
@@ -21,6 +24,7 @@ static void DriveOff(void)
 }
 void Motor_Init(void)
 {
+  MotorPid_Init();
   /* CubeMX regeneration may replace the body of MX_GPIO_Init. The USER CODE
    * call to Motor_Init remains, so initialize the adapter if not ready. */
   if (!MotorPort_Healthy()) { MotorPort_GPIOInit(); }
@@ -67,14 +71,25 @@ static void BeginStop(void)
 MotorResult Motor_SetPWM(uint32_t duty)
 {
   if (duty > 100U) { return MOTOR_ERR_RANGE; }
+  if (MotorPid_Automatic()) { return MOTOR_ERR_AUTO; }
   if (motor.state == MOTOR_FAULT) { return MOTOR_ERR_FAULT; }
   if ((motor.state == MOTOR_STOPPING) || (motor.state == MOTOR_BRAKING)) { return MOTOR_ERR_STATE; }
   motor.pwm = (uint8_t)duty;
   MotorPort_PWM((uint8_t)duty);
   return MOTOR_OK;
 }
+MotorResult Motor_ApplyClosedLoopPWM(uint8_t duty)
+{
+  if (!MotorPid_Automatic() || !MotorPid_Calibrated()) { return MOTOR_ERR_STATE; }
+  if (motor.fault!=MOTOR_NO_FAULT || motor.state!=MOTOR_RUNNING ||
+      !motor.driveEnabled || motor.brake || !MotorPort_Healthy() ||
+      MotorPort_EnableLatch()!=MOTOR_EN_ACTIVE_GPIO) { return MOTOR_ERR_STATE; }
+  if (!MotorPid_PWMInRange(duty)) { return MOTOR_ERR_RANGE; }
+  motor.pwm=duty; MotorPort_PWM(duty); return MOTOR_OK;
+}
 MotorResult Motor_SetEnable(uint32_t enable)
 {
+  if (!enable) { MotorPid_Cancel(); }
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Enable(&motor, enable);
 #else
@@ -123,6 +138,7 @@ MotorResult Motor_Start(void)
 }
 MotorResult Motor_Stop(void)
 {
+  MotorPid_Cancel();
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Stop(&motor);
 #else
@@ -267,11 +283,11 @@ const char *Motor_StateName(void)
 }
 const char *Motor_FaultName(void)
 {
-  static const char *const names[] = {"NONE","GPIO","TIMER","NO_SPEED","SPEED_ANOMALY","USB_LOST","STOP_UNCONFIRMED","COMM_OVERFLOW","INIT"};
+  static const char *const names[] = {"NONE","GPIO","TIMER","NO_SPEED","SPEED_ANOMALY","USB_LOST","STOP_UNCONFIRMED","COMM_OVERFLOW","INIT","PID_CYCLE","PID_RANGE"};
   return names[motor.fault];
 }
 const char *Motor_ResultName(MotorResult result)
 {
-  static const char *const names[] = {"OK","PENDING","RANGE","HW_UNVERIFIED","STATE","BRAKE_ACTIVE","EN_DISABLED","STOP_UNCONFIRMED","FAULT","USB_UNSTABLE","MANUAL_STOP_REQUIRED","DRIVE_ENABLED","DEBUG_ONLY"};
+  static const char *const names[] = {"OK","PENDING","RANGE","HW_UNVERIFIED","STATE","BRAKE_ACTIVE","EN_DISABLED","STOP_UNCONFIRMED","FAULT","USB_UNSTABLE","MANUAL_STOP_REQUIRED","DRIVE_ENABLED","DEBUG_ONLY","CALIBRATION_REQUIRED","FEEDBACK_INVALID","GAINS_REQUIRED","PID_ACTIVE"};
   return names[result];
 }

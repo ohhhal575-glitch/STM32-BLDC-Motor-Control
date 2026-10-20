@@ -406,6 +406,11 @@
               <FilePath>../Core/Src/motor_control.c</FilePath>
             </File>
             <File>
+              <FileName>motor_pid.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/motor_pid.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_debug.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/motor_debug.c</FilePath>

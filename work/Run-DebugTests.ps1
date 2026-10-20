@@ -5,7 +5,7 @@ $testRoot=Join-Path $PSScriptRoot 'motor_tests'
 $gcc='C:\Program Files\GNU Octave\Octave-11.3.0\mingw64\bin\gcc.exe'
 $env:PATH=(Split-Path $gcc -Parent)+';'+$env:PATH
 $sources=@((Join-Path $testRoot 'test_debug.c'))
-foreach($name in @('motor_speed','motor_control','motor_port','motor_protocol','motor_debug')) {
+foreach($name in @('motor_speed','motor_control','motor_port','motor_protocol','motor_debug','motor_pid')) {
   $sources+=Join-Path $projectRoot "Core\Src\$name.c"
 }
 $common=@('-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-O2',('-I'+$testRoot),('-I'+(Join-Path $projectRoot 'Core\Inc')),('-I'+(Join-Path $projectRoot 'USB_DEVICE\App')))

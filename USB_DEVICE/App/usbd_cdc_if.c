@@ -23,6 +23,7 @@
 
 /* USER CODE BEGIN INCLUDE */
 #include "motor_protocol.h"
+#include "motor_pid.h"
 #include "motor_control.h"
 #include <string.h>
 
@@ -374,7 +375,7 @@ uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len)
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
 static void CDC_ProcessCommand(const uint8_t *command, uint16_t length)
 {
-  char reply[MOTOR_STATUS_CAPACITY];
+  static char reply[MOTOR_STATUS_CAPACITY]; /* 主循环独占，避免增加栈峰值。 */
   uint16_t n = Motor_ExecuteCommand(command, length, reply, sizeof(reply));
   uint32_t primask = __get_PRIMASK();
   __disable_irq();
@@ -442,7 +443,11 @@ void CDC_ServiceRx_FS(void)
     /* Reserve the largest possible reply before executing any command.
      * Responses use the existing protected queue; no success without room. */
     if (!cdcRxCount || (CDC_ECHO_QUEUE_SIZE-cdcEchoCount < MOTOR_STATUS_CAPACITY+2U)) {
-      __set_PRIMASK(primask); return;
+      uint8_t pidBlocked=(uint8_t)(cdcRxCount && MotorPid_Automatic());
+      __set_PRIMASK(primask);
+      /* 闭环时不能因应答背压让排队的STOP无限等待：立即故障撤销EN。 */
+      if (pidBlocked) { Motor_RaiseFault(MOTOR_FAULT_COMM_OVERFLOW); }
+      return;
     }
     byte=cdcRxQueue[cdcRxTail];
     cdcRxTail=(uint16_t)((cdcRxTail+1U) % CDC_RX_QUEUE_SIZE);
