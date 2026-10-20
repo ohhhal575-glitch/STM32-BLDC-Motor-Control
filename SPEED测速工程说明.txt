@@ -1,0 +1,206 @@
+SPEED测速工程说明（开发完成版）
+
+当前状态：SPEED频率测量代码已写入现有工程，已加入TIM2_CH1运行时启动、
+更新/捕获中断回调、每500ms USB CDC上报和1000ms零速超时。仅输出Hz，不计算RPM。
+最终编译及模拟测试见第十节；未烧录，未操作实物，也未连接驱动器。
+一至四节保留此前工程定位与基线检查记录；开发后的实现见第五节起。
+
+一、实际工作目录及工程
+工程根目录：C:\Users\17156\Desktop\电机调试\sv调试\STM32_USB_PWM_Test
+Keil工程：MDK-ARM\STM32_USB_PWM_Test.uvprojx（已确认存在）
+CubeMX配置：STM32_USB_PWM_Test.ioc（已确认存在）
+目录：Core、USB_DEVICE、MDK-ARM、Drivers、Middlewares均存在。
+所有本次工程检查和构建均以该工程根目录为工作目录。没有初始化Git仓库。
+
+二、代码已确认的TIM2配置
+MCU：STM32F103CBT6，LQFP48。
+.ioc启用了TIM2_CH1输入捕获，PA0-WKUP映射为TIM2_CH1，TIM2_IRQn已启用。
+Core/Src/tim.c：TIM2为上计数，PSC=71，ARR=65535，直接TI1，上升沿捕获，
+捕获预分频DIV1，数字滤波ICFilter=0；PA0输入，无内部上拉/下拉。
+定时器时钟按现有时钟代码和IOC为72MHz，因此计数频率为1MHz，每计数1us，
+计数器每65536us回绕一次。后续测速必须处理回绕和长时间无脉冲情况。
+HAL_TIM_IC_MspInit()已使能TIM2时钟及NVIC；中断优先级为0。
+Core/Src/stm32f1xx_it.c：TIM2_IRQHandler()调用HAL_TIM_IRQHandler(&htim2)。
+Core/Inc/tim.h已声明htim2及MX_TIM2_Init()。
+Core/Src/main.c已调用MX_TIM2_Init()。
+开发前应用未调用HAL_TIM_IC_Start_IT()，没有应用层捕获回调。
+本次已增加启动和回调，详见第五、六节；当前硬件是否运行新固件仍需烧录后确认。
+注意：IOC的ProjectManager.functionlistsort尚未列出TIM2，但实际main.c已初始化TIM2；
+本次以实际代码为运行行为依据，未修改IOC或重新生成代码。
+CubeMX专用检查工具返回通用错误；上述结论来自直接读取IOC和生成代码。
+
+三、现有USB CDC及PA6 PWM
+PA6为TIM3_CH1，PWM1高有效，PSC=71，ARR=999，初始CCR1=500，即1kHz/50%。
+main.c已有HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1)。
+USB_DEVICE/App/usbd_cdc_if.c保留PWM=0～100命令解析、CR/LF结束规则、32字节
+有界命令缓冲、hello回显、独立发送缓冲及每包接收后重新使能OUT端点的逻辑。
+开发前该文件SHA256（仅用于记录旧CDC基线）：
+5BCEB9ADA273F78BDDFA5B1B20E5B8478DF4B13DE45A1D648F2DCC7BEB967700
+最初基线检查没有改动源码。本次开发对CDC发送端增加队列和缓冲保护，接收命令
+解析函数保持原实现。代码检查和模拟不能替代USB收发及PWM波形的实测验证。
+
+四、基线编译
+使用原MDK-ARM/STM32_USB_PWM_Test.uvprojx，目标STM32_USB_PWM_Test。
+命令：C:\Keil_v5\UV4\UV4.exe -r <上述工程完整路径> -t STM32_USB_PWM_Test -o <工程根目录>\Build_SPEED_Baseline.log
+编译器：ARM Compiler V5.06 update 5 (build 528)。
+进程退出码0，日志结果：0 Error(s), 0 Warning(s)。
+Program Size: Code=15332 RO-data=304 RW-data=392 ZI-data=6352。
+AXF和HEX已在原Keil输出目录更新。本结果仅证明当前基线工程编译成功。
+未烧录，未连接或控制电机驱动器，未验证SPEED信号和硬件波形。
+
+五、本次修改及备份
+修改的既有源码（修改均在USER CODE区域）：
+1. Core/Src/main.c：新增Speed_Start、Speed_TIM2_IRQHandler、两个HAL定时器回调、
+   Speed_Report；在初始化用户区启动捕获，在主循环服务测速上报和USB发送。
+2. Core/Inc/main.h：声明TIM2专用分发函数。
+3. Core/Src/stm32f1xx_it.c：在TIM2_IRQHandler用户区接入专用分发函数。
+   此TIM2路径不再重复调用通用HAL_TIM_IRQHandler，避免对同一标志重复清除和处理。
+   原生成的通用调用保留在文件中，TIM2专用路径处理后直接返回。
+4. USB_DEVICE/App/usbd_cdc_if.c：新增回显环形队列、待发测速消息和主循环发送服务；
+   CDC_Transmit_FS检查USB状态/空类句柄，并在短临界区内复制到自有TX缓冲及提交发送。
+   保留PWM解析及CR/LF规则，增加RX长度保护，连接初始化/反初始化时清空队列和半行。
+5. USB_DEVICE/App/usbd_cdc_if.h：新增主循环发送服务及测速消息入队接口声明。
+新增源码：Core/Inc/speed_capture.h，包含可调整参数及可独立测试的纯计时运算。
+采用头文件中的静态函数，由main.c编译，无需添加Keil源文件组或修改.uvprojx。
+新增测试：work/speed_tests目录。测试不加入Keil工程。
+更新本说明；新增Build_SPEED.log、Test_SPEED.log及变更差异/哈希清单。
+保留Build_SPEED_Baseline.log及既有PWM说明和备份。
+没有修改tim.c、IOC、系统时钟、PWM初始化、USB描述符、SWD、HAL驱动、启动或链接配置。
+
+备份目录：Backup_SPEED_20261018_234035
+该目录包含上述五个既有源码文件和本说明的开发前.bak副本，保留相对目录结构。
+恢复方法：将该目录中各.bak文件复制回相应原位置并去掉.bak后缀，然后重新编译。
+新增speed_capture.h在恢复旧main.c后不再被使用，测试文件不参加Keil编译。
+不要用更早的Backup_USB_CDC_PWM_20261018_190809/main.c备份恢复本次TIM2版本。
+
+六、测速算法、溢出及并发
+Speed_Start清零状态和CNT，清除初始化残留UIF/CC1IF/CC1OF，启用更新中断UIE，
+调用HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1)并检查返回值。
+TIM2_IRQHandler -> Speed_TIM2_IRQHandler -> HAL_TIM_PeriodElapsedCallback /
+HAL_TIM_IC_CaptureCallback -> Speed_OnEdge。
+
+每次更新回调将64位speedEpochTicks增加ARR+1（当前65536）。没有捕获边沿时更新
+中断仍持续累计，所以相邻边沿可跨越多次计数器溢出，不只是16位相减。
+专用中断处理先读取SR和CCR1，再读取SR/CNT/SR。输入模式读取CCR1清除CC1IF；
+不再次软件清除CC1IF，防止误清读取后新到达的捕获。
+若读取CNT前后UIF改变，则重读CNT，使CNT与检测到的溢出状态一致。
+若存在UIF，先清除该更新标志并累计溢出基准。捕获时间戳按当前CNT判断：
+  CCR1 <= CNT：timestamp = epoch + CCR1
+  CCR1 >  CNT：timestamp = epoch - (ARR+1) + CCR1
+因此同时挂起的捕获/更新事件，无论边沿在回绕前或后，都可以归入正确周期；
+CCR1=0且CNT=0的边界同样按回绕后的周期处理。
+发现CC1OF过捕获时丢弃当前测量、重新同步；随后需要两个正常边沿建立新周期。
+寄存器语义依据ST RM0008的TIM2～TIM5状态/捕获寄存器章节：
+https://www.st.com/resource/en/reference_manual/rm0008-stm32f101xx-stm32f102xx-stm32f103xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf
+
+必要运行条件：每次更新事件必须在下一个溢出前得到服务，捕获服务延迟也必须小于
+一个硬件计数周期（65.536ms）。UIF只是一个标志，无法记录CPU屏蔽中断期间积压的
+多个溢出。这里支持的是边沿之间跨多次且均被服务的溢出。禁止在后续代码中增加
+长时间全局关中断；调试暂停恢复后应复位重测。真实中断延迟仍待实物验证。
+
+首个边沿只建立参考，不计算频率。delta=新时间戳-前次时间戳；重复/倒退时间戳
+清空测量，过短周期置无效，超过超时长度的周期只作为重新起测的参考。
+ISR仅执行读取、加减、比较和状态更新，不执行除法、字符串格式化或USB发送。
+主循环用保存/恢复PRIMASK的短临界区取得完整状态和毫秒时钟快照，避免64位数据撕裂。
+随后在临界区外按1000000/delta计算Hz，用整数百分之一Hz四舍五入显示两位小数，
+无需浮点printf。显示两位小数不代表实物测量精度；时钟误差和1us量化均会影响读数。
+
+七、参数、零速及测量范围
+参数位置：Core/Inc/speed_capture.h。
+SPEED_TIMEOUT_MS=1000：连续1000ms没有有效新脉冲时判零。
+SPEED_REPORT_MS=500：主循环每500ms形成一条上报。
+SPEED_TIMER_HZ=1000000：与既有TIM2 72MHz/(71+1)对应。
+SPEED_MIN_PERIOD_TICKS=100：软件默认拒绝低于100us的周期，即超过10kHz置无效；
+该上限是软件异常输入筛选值，不是对驱动器真实最高频率的测量结论，可按实测调整。
+默认可连续测量约1Hz～10kHz；接近1Hz时可能因毫秒计时和上报相位出现归零。
+低于1Hz时1秒超时将过早归零，本版本会把超过超时的周期视为停转后重新起测。
+如需测0.5Hz，将SPEED_TIMEOUT_MS改为3000或更大并重新编译。支持参数范围1～60000ms；
+超时时间应大于预期最长周期并留裕量，代价是停转检测变慢。无需知道PPR即可测Hz。
+超时状态在上报检查时锁定清除，防止HAL毫秒时钟回绕后旧读数重现；重启测量需两个边沿。
+每500ms上报使主机观察到零值的时间通常为最后有效脉冲后约1.0～1.5秒；USB忙碌时
+可能进一步延迟。启动、没有有效周期、过捕获或无效输入时也输出0.00，因此0不单独
+证明机械转子静止。
+
+八、USB CDC协议及发送安全
+格式示例：SPEED_FREQ=123.45 Hz<CR><LF>
+停转示例：SPEED_FREQ=0.00 Hz<CR><LF>
+保留PWM=0～PWM=100（整数）及hello回显；PWM命令必须以CR/LF/CRLF结束。
+主循环调用CDC_ServiceTx_FS，USB接收中断只解析命令和把回显放入1024字节环形队列。
+发送按最多64字节取回显，回显优先；测速使用独立64字节待发区，繁忙时新值替换
+尚未提交的旧值，不积压历史上报。无限连续回显可能推迟测速上报。
+CDC_Transmit_FS在同一个短临界区中检查连接和TxState、复制到UserTxBufferFS并提交。
+正在发送的数据直到USB类DataIn（包括可能的零长度尾包）清除TxState前不会改写。
+因此主循环局部格式化缓冲可以立即复用，入队缓冲与正在发送的缓冲互不覆盖。
+USBD_BUSY立即返回，不延时、不无限等待；未配置/已断开/类句柄为空时立即返回失败。
+队列满时丢弃本包回显并增加cdcEchoDroppedPackets供调试观察，PWM解析和OUT重接收
+仍执行。有限队列不能保证主机无限发送且不读取时所有回显均保留。
+半行普通回显可与测速行在显示上相接，建议所有交互文本也带CRLF。
+
+九、硬件接线、安全条件及操作验证
+PA0：SPEED捕获输入；PA6：原1kHz PWM；PA11/PA12：USB；PA13/PA14：SWD。
+驱动器继续由RV旋钮调速，程序不修改SV、EN、BRK、F/R控制逻辑。
+计划接线：STM32 3.3V -> 10kΩ -> SPEED；SPEED -> PA0；驱动器COM -> STM32 GND。
+这些接线须由用户确认瞬时高/低电平、尖峰以及参考地兼容后实际完成；COM仅在确认
+可安全共地后连接。逻辑分析仪看到脉冲、万用表读到1.4～3.3V均不能单独证明这些条件。
+本次没有操作接线、驱动器或串口，没有烧录。
+
+SSCOM：
+1. 人工确认硬件条件并烧录最终HEX，复位后选择实际枚举的CDC COM端口。
+2. ASCII文本模式，关闭HEX发送；建议发送时追加CRLF。
+3. 无有效输入时应约每500ms收到SPEED_FREQ=0.00 Hz。
+4. 安全接入SPEED并调节RV，观察Hz随反馈脉冲频率变化。
+5. 发送hello以及PWM=0/25/50/75/100（带CRLF），确认回显、PWM控制仍有效；
+   此处PWM仅检查PA6输出，不将PA6擅自接入驱动器控制端。
+6. 停止反馈后观察约1.0～1.5秒内归零，重新有脉冲后两个正常边沿恢复读数。
+7. 测试关闭/重开串口、断开/重新连接USB及连续发送，检查不死锁、不乱码。
+
+PulseView交叉验证：
+在确认探头参考地和电平兼容后，让逻辑分析仪与PA0观察同一SPEED节点。
+选择足够采样率，例如1MHz用于100～1000Hz初测；捕获至少1～2秒，低频延长窗口。
+用游标量取相邻上升沿间隔T，比较1/T与串口Hz；稳定速度下可跨N个周期用N/T提高
+游标统计精度。预期100Hz为10ms、500Hz为2ms、1000Hz为1ms。
+同时检查丢脉冲、额外毛刺、周期抖动；数字采样不能替代模拟电平/尖峰检查。
+可先用已确认3.3V兼容的信号源完成上述频率点和低频跨多次溢出验证，再接实物反馈。
+PA6原PWM应保持周期1ms，25/50/75%高电平宽度分别约250/500/750us；0/100%为直流低/高。
+
+十、验证结果
+开发版Keil全量重建日志：Build_SPEED.log；原基线日志Build_SPEED_Baseline.log已保留。
+模拟测试日志：Test_SPEED.log。
+测试从main.c提取真实PV/PFP/4用户区函数，并直接包含真实usbd_cdc_if.c及speed_capture.h；
+HAL寄存器和USB端点用主机桩模拟，不是另写一套频率计算公式替代固件测试。
+运行命令（工程根目录）：powershell -ExecutionPolicy Bypass -File .\work\speed_tests\Run-Tests.ps1
+测试覆盖：首个边沿、100/500/1000Hz、单次及多次溢出、3.33Hz低频、
+超时边界、恢复起测、零/重复/异常周期、毫秒回绕、超过32位范围的时间戳、
+捕获与更新同时出现的前后两侧、CCR1=CNT=0边界、CCR/CNT读取过程中的溢出、
+过捕获、500ms格式化上报、USB忙碌保护/发送缓冲复制/断连空句柄、回显优先、
+队列满后继续接收、PWM合法非法/分包合包/超长命令及队列反初始化清理。
+最终结果：主机模拟测试全部通过；Keil ARM Compiler V5.06 update 5 (build 528)
+全量重建退出码0，0 Error(s), 0 Warning(s)，日志构建时间3秒。
+Program Size: Code=17808 RO-data=320 RW-data=428 ZI-data=7468。
+最终HEX：MDK-ARM/STM32_USB_PWM_Test/STM32_USB_PWM_Test.hex
+HEX大小51597字节，SHA256：
+90DBC6CB44242A2E7D8B64C93CE8D250BF93999CDCF422EDD8C3173ECD69529F
+源码/配置/固件哈希清单：Backup_SPEED_20261018_234035/Final_SHA256.csv。
+逐文件统一差异：Backup_SPEED_20261018_234035/*.patch。
+自动核对确认五个既有源码的改动全部位于USER CODE区域；两个PWM接收解析函数
+CDC_ProcessCommand和CDC_ConsumeReceivedData与备份逐字一致（归一化换行后）。
+tim.c、.ioc及.uvprojx的SHA256与开发前一致，main.c系统时钟等非用户区域保持一致。
+链接MAP确认TIM2_IRQHandler已链接到Speed_TIM2_IRQHandler，捕获和更新回调使用
+main.o中的实现，原HAL弱回调已被替代。
+软件模拟和编译通过不等于硬件验收；ISR时序、实际USB枚举和SPEED/PA6波形仍需实测。
+
+十一、PPR未知及未来RPM标定
+当前只报告Hz，不假定PPR等于极对数或霍尔传感器数量。
+可在若干稳定速度下用独立转速计测机械RPM，同时测SPEED频率，计算PPR=60*f/RPM；
+也可在已知机械转数内统计SPEED脉冲数并取比值。多组数据应得到一致比例，注意
+测量对象是电机轴还是减速器输出轴。确认标定后才使用RPM=60*f/PPR。
+
+十二、常见故障
+始终0.00：检查是否烧录新HEX、PA0接线和有效边沿；只有首个边沿不会产生有效周期。
+周期性归零：检查是否低于1Hz、超过10kHz、存在毛刺/过捕获或超时设置过短。
+频率倍增/跳动：用波形检查毛刺及参考地、上拉和接线；当前ICFilter=0，未擅自修改。
+长暂停后异常：调试暂停或长时间关中断会使UIF丢失溢出次数，应复位重新测量。
+串口不输出：检查枚举端口、SSCOM占用、USB是否配置完成、主机是否实际读取；
+测速消息每500ms产生，但忙碌时会推迟且只保留最新值。
+PWM不响应：检查ASCII大写PWM=整数且带CR/LF，确认PA6实测；回显不等于命令执行确认。
+回显丢失：主机长时间不读取或持续输入可能填满1024字节队列，降低发送速率并恢复读取。

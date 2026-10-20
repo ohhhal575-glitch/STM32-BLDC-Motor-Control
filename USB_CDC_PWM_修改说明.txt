@@ -1,0 +1,107 @@
+STM32 USB CDC 串口指令控制 PWM 修改说明
+========================================
+
+一、工程实际配置核对
+
+1. MCU：STM32F103CBT6（Keil 目标器件为 STM32F103CB）。
+2. 固件包：STM32Cube FW_F1 V1.8.7。
+3. Keil 工程：MDK-ARM V5.32，实际构建使用 ARM Compiler 5.06 update 5 (build 528)。
+4. USB：USB Device FS CDC，PA11=USB_DM，PA12=USB_DP。
+5. PWM：PA6=TIM3_CH1，PWM1 模式，高电平有效。
+6. TIM3 定时器时钟为 72 MHz，PSC=71，ARR=999，初始 CCR1=500。
+7. PWM 频率：72 MHz / (71+1) / (999+1) = 1 kHz，初始占空比 50%。
+8. main.c 已调用 HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1)，因此本次没有修改 main.c。
+9. USB CDC 的接收和发送缓冲区各为 1024 字节。
+10. 原 CDC_Receive_FS() 只进行按包回显，没有 PWM 指令解析或跨包缓冲。
+
+二、修改和新增的文件
+
+1. 修改：USB_DEVICE/App/usbd_cdc_if.c
+2. 新增：USB_CDC_PWM_修改说明.txt（本说明）
+3. 新增：Build_USB_CDC_PWM_20261018_190904.log（Keil 全量重建日志）
+4. 新增备份目录：Backup_USB_CDC_PWM_20261018_190809
+   - USB_DEVICE/App/usbd_cdc_if.c.bak：修改前原文件
+   - Core/Src/main.c.bak：检查时保存的 main.c 原文件；main.c 实际未修改
+   - usbd_cdc_if_changes.patch：修改前后统一差异（在最终检查阶段生成）
+
+未修改 STM32CubeMX 时钟配置、IOC、USB 描述符、PA11/PA12、TIM3 初始化参数、
+ST-Link/Keil 下载配置以及其他 GPIO。
+
+三、代码修改内容
+
+1. 在 usbd_cdc_if.c 的 USER CODE include 区加入 tim.h 和 string.h。
+2. 增加 32 字节有界命令缓冲区。命令可跨多个 USB CDC 数据包接收，也可在一个
+   数据包内连续接收多条命令。
+3. 明确使用 CR、LF 或 CRLF 作为一条命令的结束符。没有结束符时只缓存，不执行。
+4. 超过 32 字节的行进入丢弃状态，直到收到 CR/LF；超长数据不会越界，也不会改变 PWM。
+5. CDC_ProcessCommand()：严格解析大写 ASCII 格式 PWM=数字；数字必须完整、只能包含
+   0～9，最终值必须在 0～100。非法指令、空行、空格、负数、小数、超过 100 的值和
+   大小写不匹配都不会改变原有占空比。
+6. CCR1 按运行时 ARR 计算：
+       CCR1 = round(((ARR + 1) * duty) / 100)
+   未硬编码 duty*10。当前 ARR=999 时，0/25/50/75/100% 对应 CCR1 为
+   0/250/500/750/1000。PWM1 高有效模式下，CCR1=ARR+1 对应稳定的 100% 高电平。
+7. CDC_Receive_FS() 保留普通文本回显，并始终重新使能 USB OUT 端点接收下一包。
+8. 回显先复制到独立的 UserTxBufferFS，避免重新使能接收后原 RX 缓冲区被覆盖。
+   USB 发送忙时直接放弃该次回显，不等待、不延时、不在接收回调中阻塞。
+9. CDC_Transmit_FS() 原有 TxState 忙碌检查保持不变，没有增加无限重试。
+
+四、SSCOM 指令格式和使用方法
+
+1. 打开 Windows 识别出的 USB 虚拟串口（端口号可能不是 COM5）。
+2. 发送方式选择 ASCII 文本，不要选择十六进制发送。
+3. 必须让每条命令以回车、换行或回车换行结束。建议在 SSCOM 中勾选“加回车换行”，
+   或在发送内容末尾加入 CRLF。
+4. 指令区分大小写，不要添加空格。支持 PWM=0 到 PWM=100 的任意整数，例如：
+       PWM=0<CR><LF>
+       PWM=25<CR><LF>
+       PWM=50<CR><LF>
+       PWM=75<CR><LF>
+       PWM=100<CR><LF>
+5. hello 及其他普通文本仍会按接收数据原样回显；它们不会改变 PWM。单独发送 hello
+   即使不带 CR/LF，也会在回显后从命令缓冲中清除，不会影响下一条 PWM 指令。
+6. 为避免接收回调阻塞，主机发送过快且 USB IN 端点仍忙时，个别回显可能被丢弃，
+   但 OUT 端点会继续接收，PWM 命令解析不依赖回显成功。
+
+五、PA6 PWM 输出
+
+1. 输出引脚：PA6（TIM3_CH1）。
+2. 频率：1 kHz，周期约 1 ms。
+3. 可设置占空比：0%～100% 的整数。
+4. 上电初始化占空比：50%。只有收到以 CR/LF 正确结束的合法 PWM 指令才会改变。
+
+六、示波器验证方法
+
+1. 示波器地夹连接开发板 GND，探头连接 PA6；建议使用直流耦合。
+2. 时基可先设为 200 us/div 或 500 us/div，触发源选择 PA6 上升沿。
+3. 发送 PWM=25、PWM=50、PWM=75（均带 CR/LF），应看到周期约 1 ms，
+   高电平时间约为 0.25 ms、0.50 ms、0.75 ms。
+4. 发送 PWM=0，应看到 PA6 持续低电平。
+5. 发送 PWM=100，应看到 PA6 持续高电平；由于没有周期边沿，示波器频率测量可能
+   显示无信号或无法触发，这是 100% 占空比的正常现象。
+6. 再发送 PWM=50，确认周期波形恢复。
+7. 发送 PWM=101、PWM=-1、PWM=25.5、PWM=abc、pwm=25、超长文本，确认占空比不变。
+8. 连续发送多条带 CR/LF 的短指令，检查 USB 串口不掉线、接收不停止。
+
+七、编译结果和待验证项目
+
+1. 已用 C:\Keil_v5\UV4\UV4.exe 对目标 STM32_USB_PWM_Test 执行全量重建。
+2. 编译器：ARM Compiler 5.06 update 5 (build 528)。
+3. 结果：0 Error(s), 0 Warning(s)。
+4. 程序大小：Code=14268，RO-data=304，RW-data=392，ZI-data=6280。
+5. 已生成/更新 AXF、HEX 和 MAP；构建日志见 Build_USB_CDC_PWM_20261018_190904.log。
+6. 未执行烧录，也未连接或控制 BLD-300B 电机驱动器。
+7. 尚未在硬件上验证 USB 重新枚举、SSCOM 实际收发、连续发送稳定性及 PA6 波形。
+   代码编译成功不等同于硬件验证成功，这些项目需人工完成。
+
+八、恢复原工程
+
+1. 关闭正在进行的 Keil 构建。
+2. 将以下备份文件复制回原位置并覆盖：
+   Backup_USB_CDC_PWM_20261018_190809/USB_DEVICE/App/usbd_cdc_if.c.bak
+   -> USB_DEVICE/App/usbd_cdc_if.c
+3. main.c 本次未修改，通常无需恢复。若需要核对，其原始备份位于：
+   Backup_USB_CDC_PWM_20261018_190809/Core/Src/main.c.bak
+4. 恢复源码后在 Keil 中执行 Rebuild。若希望目录外观完全回到修改前，可在人工确认
+   备份不再需要后，自行移走本说明、构建日志和备份目录；本次操作未自动删除任何文件。
+

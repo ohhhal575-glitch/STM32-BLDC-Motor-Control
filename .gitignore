@@ -1,0 +1,70 @@
+# Independent historical backups remain on disk.
+Backup/
+Backup_*/
+*.bak
+*.backup
+*.zip
+*.7z
+*.rar
+*.patch
+
+# Keil's configured output directory; no source or custom linker input lives here.
+/MDK-ARM/STM32_USB_PWM_Test/
+Objects/
+Listings/
+*.o
+*.obj
+*.d
+*.dep
+*.crf
+*.axf
+*.elf
+*.hex
+*.bin
+*.map
+*.lst
+*.lnp
+*.iex
+*.build_log.htm
+*.htm
+
+# Machine-specific IDE/debug options; .uvprojx, startup, RTE and DebugConfig stay tracked.
+*.uvopt
+*.uvoptx
+*.uvguix.*
+*.uvgui.*
+*.uvprojx.*
+.mxproject
+.vs/
+.vscode/
+*.tmp
+*.temp
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+__pycache__/
+*.pyc
+
+# Test binaries/generated extracts; keep test C/H/PowerShell sources.
+*.exe
+*.log
+/work/*/main_speed_under_test.inc
+
+# Previous machine-local evidence, not build inputs.
+/EN修正_构建证据.json
+/EN修正_验证证据.json
+/MotorControl_构建证据.json
+/MotorControl_修改清单.json
+/MotorControl_源码SHA256.json
+/MotorControl_CubeMX验证.json
+
+# Credentials must never enter this repository.
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+credentials.json
