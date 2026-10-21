@@ -10,12 +10,14 @@
 #include "motor_port.h"
 #include "motor_speed.h"
 #include "motor_protocol.h"
+#include "dual_motor.h"
 
-TIM_TypeDef mockTim2, mockTim3;
+TIM_TypeDef mockTim2, mockTim3, mockTim4;
 TIM_HandleTypeDef htim2 = { &mockTim2, 0U };
 TIM_HandleTypeDef htim3 = { &mockTim3, 0U };
+TIM_HandleTypeDef htim4 = { &mockTim4, 0U };
 GPIO_TypeDef mockGPIOB;
-static uint8_t independentStop, failGpio, failTimer;
+static uint8_t independentStop, independentStop2, failGpio, failTimer;
 uint32_t mockMs, mockPrimask, injectWrapOnCounter, injectWrapOnCapture;
 static uint32_t startCount, rearmCount;
 static uint64_t injectEdgeOnRestore;
@@ -75,15 +77,18 @@ static void resetAll(void)
 {
   memset(&mockTim2, 0, sizeof(mockTim2));
   memset(&mockTim3, 0, sizeof(mockTim3));
+  memset(&mockTim4, 0, sizeof(mockTim4));
   memset(&mockCdc, 0, sizeof(mockCdc));
-  mockTim2.ARR = 65535U; mockTim3.ARR = 999U;
+  mockTim2.ARR = 65535U; mockTim3.ARR = 999U; mockTim4.ARR = 65535U;
+  mockTim3.PSC = 71U; mockTim3.CR1 = TIM_CR1_CEN;
+  mockTim3.CCER = TIM_CCER_CC1E | TIM_CCER_CC2E;
   mockMs = 0U; mockPrimask = 0U;
   injectWrapOnCapture = 0U; injectWrapOnCounter = 0U; injectEdgeOnRestore = 0U;
   hUsbDeviceFS.pClassData = &mockCdc;
   hUsbDeviceFS.dev_state = USBD_STATE_CONFIGURED;
-  independentStop=failGpio=failTimer=0U;
+  independentStop=independentStop2=failGpio=failTimer=0U;
   memset(&mockGPIOB,0,sizeof(mockGPIOB));
-  MotorPort_GPIOInit(); MotorSpeed_Init(); Motor_Init();
+  MotorPort_GPIOInit(); MotorSpeed_Init(); Motor_Init(); DualMotor_Init();
   CDC_Init_FS(); Speed_Start();
   assert(mockPrimask == 0U);
   assert((mockTim2.DIER & (TIM_IT_UPDATE | TIM_IT_CC1)) == 3U);
@@ -197,6 +202,7 @@ static void testRaces(void)
 }
 
 uint8_t MotorPort_IndependentStop(void) { return independentStop; }
+uint8_t MotorPort2_IndependentStop(void) { return independentStop2; }
 void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *init)
 {
   unsigned int bit;
@@ -220,7 +226,8 @@ void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState value)
 {
 #if MOTOR_DEBUG_MODE
   if ((pin & GPIO_PIN_10) && value==GPIO_PIN_RESET) {
-    assert(mockTim3.CCR1==1000U && mockTim3.EGR==TIM_EGR_UG);
+    assert(mockTim3.EGR==TIM_EGR_UG);
+    if (DualMotor_Get()->state != DUAL_SYSTEM_RUNNING) { assert(mockTim3.CCR1==1000U); }
     mockTim3.EGR=0U; /* emulate self-clearing UG; assert commit before EN */
   }
 #endif
@@ -239,7 +246,7 @@ static void service(uint32_t ms, uint8_t connected)
 {
   mockMs=ms;
   hUsbDeviceFS.dev_state=connected ? USBD_STATE_CONFIGURED : 0U;
-  Speed_Service(); Motor_Service(connected);
+  Speed_Service(); Motor_Service(connected); DualMotor_Service(connected);
 }
 static char replies[20000];
 static void drain(void)

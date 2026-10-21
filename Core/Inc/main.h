@@ -54,6 +54,7 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
 void Speed_TIM2_IRQHandler(void);
+void Speed_TIM4_IRQHandler(void);
 
 /* USER CODE END EFP */
 

@@ -1,8 +1,10 @@
 #include "motor_port.h"
 #include "motor_config.h"
+#include "dual_motor_config.h"
 #include "main.h"
 #include "tim.h"
 static uint8_t portReady;
+static uint8_t port2Ready;
 void MotorPort_GPIOInit(void)
 {
   GPIO_InitTypeDef gpio = {0};
@@ -78,6 +80,80 @@ void MotorPort_PWM(uint8_t duty)
   __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, compare);
   }
 }
+void MotorPort2_GPIOInit(void)
+{
+  GPIO_InitTypeDef gpio = {0};
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  /* 先锁存安全电平，再切换为推挽输出，避免复位期间短暂使能。 */
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_11, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12,
+      DUAL_M2_REVERSE ? GPIO_PIN_SET : GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13,
+      MOTOR_BRK_ACTIVE_GPIO ? GPIO_PIN_RESET : GPIO_PIN_SET);
+  gpio.Pin = GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13;
+  gpio.Mode = GPIO_MODE_OUTPUT_PP;
+  gpio.Pull = GPIO_NOPULL;
+  gpio.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &gpio);
+  port2Ready = 1U;
+}
+uint8_t MotorPort2_Healthy(void)
+{
+  return (uint8_t)(port2Ready &&
+      (((GPIOB->CRH >> 12U) & 0xFU) == 2U) &&
+      (((GPIOB->CRH >> 16U) & 0xFU) == 2U) &&
+      (((GPIOB->CRH >> 20U) & 0xFU) == 2U));
+}
+void MotorPort2_Enable(uint8_t enabled)
+{
+  GPIO_PinState level = (GPIO_PinState)(
+      (((DUAL_MOTOR2_HW_VERIFIED && MOTOR_HW_VERIFIED) || MOTOR_DEBUG_MODE) && enabled) ?
+      MOTOR_EN_ACTIVE_GPIO : !MOTOR_EN_ACTIVE_GPIO);
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_11, level);
+}
+void MotorPort2_Brake(uint8_t brake)
+{
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13,
+      ((brake ? MOTOR_BRK_ACTIVE_GPIO : !MOTOR_BRK_ACTIVE_GPIO) != 0) ?
+      GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+void MotorPort2_Direction(uint8_t reverse)
+{
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12,
+      reverse ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+uint8_t MotorPort2_EnableLatch(void)
+{ return (uint8_t)((GPIOB->ODR & GPIO_PIN_11) != 0U); }
+uint8_t MotorPort2_BrakeLatch(void)
+{ return (uint8_t)((GPIOB->ODR & GPIO_PIN_13) != 0U); }
+uint8_t MotorPort2_DirectionLatch(void)
+{ return (uint8_t)((GPIOB->ODR & GPIO_PIN_12) != 0U); }
+uint8_t MotorPort_DirectionLatch(void)
+{ return (uint8_t)((GPIOB->ODR & GPIO_PIN_0) != 0U); }
+uint8_t MotorPort_PWMHealthy(void)
+{
+  return (uint8_t)(htim3.Instance == TIM3 && TIM3->PSC == 71U &&
+      TIM3->ARR == 999U && (TIM3->CR1 & TIM_CR1_CEN) &&
+      (TIM3->CCER & TIM_CCER_CC1E));
+}
+uint8_t MotorPort2_PWMHealthy(void)
+{
+  return (uint8_t)(MotorPort_PWMHealthy() && (TIM3->CCER & TIM_CCER_CC2E));
+}
+__weak uint8_t MotorPort2_IndependentStop(void) { return 0U; }
+void MotorPort2_PWM(uint8_t duty)
+{
+  uint32_t periodCounts;
+  uint32_t compare;
+  if (htim3.Instance != TIM3) { return; }
+  periodCounts = __HAL_TIM_GET_AUTORELOAD(&htim3) + 1U;
+  compare = ((periodCounts * duty) + 50U) / 100U;
+  __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, compare);
+}
+void MotorPort2_PWMCommit(void)
+{
+  if (htim3.Instance == TIM3) { TIM3->EGR = TIM_EGR_UG; }
+}
 uint32_t MotorPort_Millis(void) { return HAL_GetTick(); }
 void MotorPort_PWMCommit(void)
 {
@@ -91,5 +167,7 @@ void Motor_EmergencyOff(void)
    * Do not apply an unverified high-speed brake. */
   __HAL_RCC_GPIOB_CLK_ENABLE();
   MotorPort_Enable(0U);
+  MotorPort2_Enable(0U);
   if (htim3.Instance == TIM3) { MotorPort_PWM(100U); }
+  if (htim3.Instance == TIM3) { MotorPort2_PWM(100U); }
 }

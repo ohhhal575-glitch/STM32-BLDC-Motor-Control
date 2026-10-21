@@ -9,7 +9,9 @@ typedef struct {
 } MotorSpeedData;
 void MotorSpeed_Init(void);
 void MotorSpeed_Update(const SpeedCaptureState *capture, uint32_t now);
+void MotorSpeed_UpdateChannel(uint8_t motorIndex, const SpeedCaptureState *capture, uint32_t now);
 const MotorSpeedData *MotorSpeed_Get(void);
+const MotorSpeedData *MotorSpeed_GetChannel(uint8_t motorIndex);
 uint32_t Motor_GetRPM(void); /* raw mechanical RPM; check valid first */
 uint32_t Motor_GetFrequency(void); /* raw hundredths of Hz; check valid first */
 const char *MotorSpeed_StatusName(uint8_t status);

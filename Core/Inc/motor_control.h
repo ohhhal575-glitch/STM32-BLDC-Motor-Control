@@ -24,6 +24,9 @@ void Motor_Service(uint8_t usbConnected);
 void Motor_RaiseFault(MotorFault fault);
 MotorResult Motor_SetPWM(uint32_t duty);
 MotorResult Motor_ApplyClosedLoopPWM(uint8_t duty);
+/* 协调器内部入口，继续执行原硬件/状态保护，非用户启动捷径。 */
+MotorResult Motor_JoinDualRun(uint8_t duty);
+MotorResult Motor_ApplyDualPWM(uint8_t duty);
 MotorResult Motor_SetDirection(uint32_t reverse);
 MotorResult Motor_SetBrake(uint32_t brake);
 MotorResult Motor_SetEnable(uint32_t enable);

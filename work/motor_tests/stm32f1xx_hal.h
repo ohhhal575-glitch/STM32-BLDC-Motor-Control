@@ -2,14 +2,19 @@
 #define TEST_HAL_H
 #include <stdint.h>
 #include <stddef.h>
-typedef struct { uint32_t SR, CNT, CCR1, ARR, DIER, EGR; } TIM_TypeDef;
+typedef struct { uint32_t SR, CNT, CCR1, CCR2, ARR, DIER, EGR, PSC, CR1, CCER; } TIM_TypeDef;
+#define TIM_CR1_CEN 1U
+#define TIM_CCER_CC1E 1U
+#define TIM_CCER_CC2E 16U
 #define TIM_EGR_UG 1U
 typedef struct { TIM_TypeDef *Instance; uint32_t Channel; } TIM_HandleTypeDef;
 typedef enum { HAL_OK = 0, HAL_ERROR = 1 } HAL_StatusTypeDef;
-extern TIM_TypeDef mockTim2, mockTim3;
+extern TIM_TypeDef mockTim2, mockTim3, mockTim4;
 #define TIM2 (&mockTim2)
 #define TIM3 (&mockTim3)
+#define TIM4 (&mockTim4)
 #define TIM_CHANNEL_1 0U
+#define TIM_CHANNEL_2 1U
 #define HAL_TIM_ACTIVE_CHANNEL_1 1U
 #define HAL_TIM_ACTIVE_CHANNEL_CLEARED 0U
 #define TIM_FLAG_UPDATE 1U
@@ -26,7 +31,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *timer);
 #define __HAL_TIM_GET_AUTORELOAD(h) ((h)->Instance->ARR)
 #define __HAL_TIM_GET_COUNTER(h) mockCounter(h)
 #define __HAL_TIM_SET_COUNTER(h,v) ((h)->Instance->CNT = (v))
-#define __HAL_TIM_SET_COMPARE(h,c,v) ((h)->Instance->CCR1 = (v))
+#define __HAL_TIM_SET_COMPARE(h,c,v) ((c)==TIM_CHANNEL_2 ? ((h)->Instance->CCR2=(v)) : ((h)->Instance->CCR1=(v)))
 #define __HAL_TIM_CLEAR_FLAG(h,f) ((h)->Instance->SR &= ~(f))
 #define __HAL_TIM_ENABLE_IT(h,f) ((h)->Instance->DIER |= (f))
 #define __get_PRIMASK() mockPrimask
@@ -40,6 +45,9 @@ extern GPIO_TypeDef mockGPIOB;
 #define GPIO_PIN_0 1U
 #define GPIO_PIN_1 2U
 #define GPIO_PIN_10 1024U
+#define GPIO_PIN_11 2048U
+#define GPIO_PIN_12 4096U
+#define GPIO_PIN_13 8192U
 #define GPIO_MODE_OUTPUT_PP 2U
 #define GPIO_MODE_INPUT 4U
 #define GPIO_NOPULL 0U

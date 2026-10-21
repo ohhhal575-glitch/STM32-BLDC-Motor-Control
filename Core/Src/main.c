@@ -30,6 +30,7 @@
 #include "motor_port.h"
 #include "motor_protocol.h"
 #include "motor_pid.h"
+#include "dual_motor.h"
 #include "usbd_cdc_if.h"
 #include <stdio.h>
 
@@ -54,9 +55,13 @@
 
 /* USER CODE BEGIN PV */
 static volatile SpeedCaptureState speedState;
+static volatile SpeedCaptureState speedState2;
 static uint64_t speedEpochTicks = 0U;
+static uint64_t speed2EpochTicks = 0U;
 static uint64_t speedIrqTimestamp = 0U;
+static uint64_t speed2IrqTimestamp = 0U;
 static uint32_t speedTimerPeriod = 65536U;
+static uint32_t speed2TimerPeriod = 65536U;
 static uint32_t speedReportMs = 0U;
 
 /* USER CODE END PV */
@@ -107,10 +112,15 @@ int main(void)
   MX_TIM3_Init();
   MX_USB_DEVICE_Init();
   MX_TIM2_Init();
+  MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 MotorSpeed_Init();
   Motor_Init();
+  DualMotor_Init();
   if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1) != HAL_OK) {
+    Motor_RaiseFault(MOTOR_FAULT_TIMER);
+  }
+  if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2) != HAL_OK) {
     Motor_RaiseFault(MOTOR_FAULT_TIMER);
   }
   Speed_Start();
@@ -125,8 +135,10 @@ MotorSpeed_Init();
     /* USER CODE BEGIN 3 */
     Speed_Service();
     Motor_Service(CDC_IsConnected_FS());
+    DualMotor_Service(CDC_IsConnected_FS());
     CDC_ServiceRx_FS();
     MotorPid_Service(CDC_IsConnected_FS());
+    DualMotor_Service(CDC_IsConnected_FS());
     Speed_Report();
     CDC_ServiceTx_FS();
   }
@@ -188,19 +200,74 @@ static void Speed_Start(void)
   primask = __get_PRIMASK();
   __disable_irq();
   Speed_Reset(&speedState);
+  Speed_Reset(&speedState2);
   speedEpochTicks = 0U;
+  speed2EpochTicks = 0U;
   speedTimerPeriod = __HAL_TIM_GET_AUTORELOAD(&htim2) + 1U;
+  speed2TimerPeriod = __HAL_TIM_GET_AUTORELOAD(&htim4) + 1U;
   __HAL_TIM_SET_COUNTER(&htim2, 0U);
+  __HAL_TIM_SET_COUNTER(&htim4, 0U);
   /* Discard the update flag left by initialization before enabling UIE. */
   __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_UPDATE | TIM_FLAG_CC1 | TIM_FLAG_CC1OF);
   __HAL_TIM_ENABLE_IT(&htim2, TIM_IT_UPDATE);
   status = HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1);
+  if (status == HAL_OK)
+  {
+    __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE | TIM_FLAG_CC1 | TIM_FLAG_CC1OF);
+    __HAL_TIM_ENABLE_IT(&htim4, TIM_IT_UPDATE);
+    status = HAL_TIM_IC_Start_IT(&htim4, TIM_CHANNEL_1);
+  }
   __set_PRIMASK(primask);
   if (status != HAL_OK)
   {
     Motor_RaiseFault(MOTOR_FAULT_TIMER);
   }
   speedReportMs = HAL_GetTick();
+}
+
+void Speed_TIM4_IRQHandler(void)
+{
+  uint32_t flags;
+  uint32_t flagsBefore;
+  uint32_t flagsAfter;
+  uint32_t captured;
+  uint32_t counter;
+  uint32_t overcapture;
+  uint32_t haveCapture;
+
+  flags = TIM4->SR;
+  haveCapture = flags & TIM_FLAG_CC1;
+  captured = 0U;
+  if (haveCapture != 0U)
+  {
+    captured = HAL_TIM_ReadCapturedValue(&htim4, TIM_CHANNEL_1);
+  }
+  flagsBefore = TIM4->SR;
+  counter = __HAL_TIM_GET_COUNTER(&htim4);
+  flagsAfter = TIM4->SR;
+  if (((flagsBefore ^ flagsAfter) & TIM_FLAG_UPDATE) != 0U)
+  {
+    counter = __HAL_TIM_GET_COUNTER(&htim4);
+  }
+  overcapture = (flags | flagsBefore | flagsAfter) & TIM_FLAG_CC1OF;
+  if ((flagsAfter & TIM_FLAG_UPDATE) != 0U)
+  {
+    __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_UPDATE);
+    HAL_TIM_PeriodElapsedCallback(&htim4);
+  }
+  if (overcapture != 0U)
+  {
+    __HAL_TIM_CLEAR_FLAG(&htim4, TIM_FLAG_CC1OF);
+    Speed_Invalidate(&speedState2);
+  }
+  else if (haveCapture != 0U)
+  {
+    speed2IrqTimestamp = Speed_ExtendCapture(speed2EpochTicks, speed2TimerPeriod,
+                                            captured, counter);
+    htim4.Channel = HAL_TIM_ACTIVE_CHANNEL_1;
+    HAL_TIM_IC_CaptureCallback(&htim4);
+    htim4.Channel = HAL_TIM_ACTIVE_CHANNEL_CLEARED;
+  }
 }
 
 void Speed_TIM2_IRQHandler(void)
@@ -257,6 +324,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   {
     speedEpochTicks += speedTimerPeriod;
   }
+  else if (htim->Instance == TIM4)
+  {
+    speed2EpochTicks += speed2TimerPeriod;
+  }
 }
 
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
@@ -266,31 +337,46 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
   {
     Speed_OnEdge(&speedState, speedIrqTimestamp, HAL_GetTick());
   }
+  else if ((htim->Instance == TIM4) &&
+           (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_1))
+  {
+    Speed_OnEdge(&speedState2, speed2IrqTimestamp, HAL_GetTick());
+  }
 }
 
 static void Speed_Service(void)
 {
   SpeedCaptureState snapshot;
+  SpeedCaptureState snapshot2;
   uint32_t nowMs, primask = __get_PRIMASK();
   __disable_irq();
   nowMs = HAL_GetTick();
   Speed_CheckTimeout(&speedState, nowMs);
+  Speed_CheckTimeout(&speedState2, nowMs);
   snapshot = speedState;
+  snapshot2 = speedState2;
   __set_PRIMASK(primask);
   MotorSpeed_Update(&snapshot, nowMs);
+  MotorSpeed_UpdateChannel(1U, &snapshot2, nowMs);
 }
 static void Speed_Report(void)
 {
   static MotorState lastState = MOTOR_DISABLED;
   static MotorFault lastFault = MOTOR_NO_FAULT;
+  static DualSystemState lastDualState = DUAL_SYSTEM_IDLE;
+  static DualFaultCode lastDualFault = DUAL_FAULT_NONE;
   static char message[MOTOR_STATUS_CAPACITY];
   uint16_t length;
   uint32_t nowMs = HAL_GetTick();
   const MotorData *m = Motor_GetData();
+  const DualMotorData *d = DualMotor_Get();
   if (((uint32_t)(nowMs-speedReportMs) < SPEED_REPORT_MS) &&
-      (lastState == m->state) && (lastFault == m->fault)) { return; }
+      (lastState == m->state) && (lastFault == m->fault) &&
+      (lastDualState == d->state) && (lastDualFault == d->faultCode)) { return; }
   lastState = m->state;
   lastFault = m->fault;
+  lastDualState = d->state;
+  lastDualFault = d->faultCode;
   speedReportMs = nowMs;
   length = Motor_FormatStatus(message, sizeof(message), 0U);
   if (length) { (void)CDC_QueueSpeed_FS((const uint8_t *)message, length); }

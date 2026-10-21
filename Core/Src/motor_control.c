@@ -4,6 +4,8 @@
 #include "motor_config.h"
 #include "motor_pid.h"
 #include "motor_pid_config.h"
+#include "dual_motor.h"
+#include "dual_motor_config.h"
 #if MOTOR_DEBUG_MODE
 #include "motor_debug.h"
 #endif
@@ -47,6 +49,7 @@ void Motor_Init(void)
 void Motor_RaiseFault(MotorFault fault)
 {
   DriveOff();
+  DualMotor_OnMotor1Fault(fault);
   if (motor.fault == MOTOR_NO_FAULT) { motor.fault = fault; }
   motor.state = MOTOR_FAULT;
   motor.pendingDirection = 2U;
@@ -71,7 +74,10 @@ static void BeginStop(void)
 MotorResult Motor_SetPWM(uint32_t duty)
 {
   if (duty > 100U) { return MOTOR_ERR_RANGE; }
+  if (DualMotor_Get()->state==DUAL_SYSTEM_FAULT) { return MOTOR_ERR_FAULT; }
   if (MotorPid_Automatic()) { return MOTOR_ERR_AUTO; }
+  if (DualMotor_PidAutomatic()) { return MOTOR_ERR_AUTO; }
+  if (DualMotor_OwnsOutputs()) { return MOTOR_ERR_DRIVE_ENABLED; }
   if (motor.state == MOTOR_FAULT) { return MOTOR_ERR_FAULT; }
   if ((motor.state == MOTOR_STOPPING) || (motor.state == MOTOR_BRAKING)) { return MOTOR_ERR_STATE; }
   motor.pwm = (uint8_t)duty;
@@ -89,6 +95,9 @@ MotorResult Motor_ApplyClosedLoopPWM(uint8_t duty)
 }
 MotorResult Motor_SetEnable(uint32_t enable)
 {
+  if (enable && DualMotor_Get()->state==DUAL_SYSTEM_FAULT) { return MOTOR_ERR_FAULT; }
+  if (!enable && DualMotor_OwnsOutputs()) { return Motor_Stop(); }
+  if (enable && DualMotor_OwnsOutputs()) { return MOTOR_ERR_DRIVE_ENABLED; }
   if (!enable) { MotorPid_Cancel(); }
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Enable(&motor, enable);
@@ -113,6 +122,8 @@ MotorResult Motor_SetEnable(uint32_t enable)
 }
 MotorResult Motor_Start(void)
 {
+  if (DualMotor_Get()->state==DUAL_SYSTEM_FAULT) { return MOTOR_ERR_FAULT; }
+  if (DualMotor_OwnsOutputs()) { return MOTOR_ERR_DRIVE_ENABLED; }
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Enable(&motor, 1U); /* 明确人工命令，兼容 START。 */
 #else
@@ -138,6 +149,7 @@ MotorResult Motor_Start(void)
 }
 MotorResult Motor_Stop(void)
 {
+  DualMotor_OnStopRequest();
   MotorPid_Cancel();
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Stop(&motor);
@@ -150,6 +162,7 @@ MotorResult Motor_Stop(void)
 }
 MotorResult Motor_SetDirection(uint32_t reverse)
 {
+  if (DualMotor_OwnsOutputs()) { return MOTOR_ERR_DRIVE_ENABLED; }
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Direction(&motor, reverse);
 #else
@@ -165,6 +178,7 @@ MotorResult Motor_SetDirection(uint32_t reverse)
 }
 MotorResult Motor_SetBrake(uint32_t brake)
 {
+  if (DualMotor_OwnsOutputs()) { return MOTOR_ERR_DRIVE_ENABLED; }
 #if MOTOR_DEBUG_MODE
   return MotorDebug_Brake(&motor, brake);
 #else
@@ -276,6 +290,47 @@ MotorResult Motor_ConfirmManualStop(void)
 #endif
 }
 const MotorData *Motor_GetData(void) { return &motor; }
+MotorResult Motor_JoinDualRun(uint8_t duty)
+{
+  if (!MotorPid_PWMInRange(duty)) { return MOTOR_ERR_RANGE; }
+  if (!DualMotor_Calibrated() || DualMotor_Get()->state != DUAL_SYSTEM_RUNNING) {
+    return MOTOR_ERR_CALIBRATION;
+  }
+  if (motor.fault != MOTOR_NO_FAULT) { return MOTOR_ERR_FAULT; }
+  if (motor.driveEnabled || MotorPid_Automatic() ||
+      (motor.state != MOTOR_DISABLED && motor.state != MOTOR_READY)) { return MOTOR_ERR_STATE; }
+  if (motor.brake) { return MOTOR_ERR_BRAKE; }
+#if !MOTOR_DEBUG_MODE
+  if (!MotorPort_HardwareVerified() || !motor.stopConfirmed) { return MOTOR_ERR_STOP; }
+#endif
+  MotorPid_Cancel();
+  motor.direction = DUAL_M1_REVERSE;
+  MotorPort_Direction(motor.direction);
+  motor.pendingDirection = 2U; motor.pendingBrake = 0U;
+  motor.debugStopAck = motor.stopConfirmed = 0U;
+  motor.pwm = duty;
+  MotorPort_PWM(duty);
+  MotorPort_PWMCommit();
+  MotorPort_Enable(1U);
+  motor.driveEnabled = motor.enableAllowed = 1U;
+  motor.state = MOTOR_RUNNING;
+#if !MOTOR_DEBUG_MODE
+  runStart = MotorPort_Millis(); runErrors = MotorSpeed_Get()->errors;
+  restartNeedsStop = 1U; lowTracking = 0U;
+#endif
+  return MOTOR_OK;
+}
+MotorResult Motor_ApplyDualPWM(uint8_t duty)
+{
+  if (!DualMotor_Calibrated() ||
+      DualMotor_Get()->state != DUAL_SYSTEM_RUNNING ||
+      motor.fault != MOTOR_NO_FAULT || motor.state != MOTOR_RUNNING ||
+      !motor.driveEnabled || motor.brake || !MotorPort_Healthy() ||
+      !MotorPort_PWMHealthy() || MotorPort_EnableLatch() != MOTOR_EN_ACTIVE_GPIO ||
+      !MotorPid_PWMInRange(duty)) { return MOTOR_ERR_STATE; }
+  motor.pwm = duty; MotorPort_PWM(duty);
+  return MOTOR_OK;
+}
 const char *Motor_StateName(void)
 {
   static const char *const names[] = {"DISABLED","READY","RUNNING","STOPPING","BRAKING","FAULT"};

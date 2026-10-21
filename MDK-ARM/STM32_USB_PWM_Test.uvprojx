@@ -411,6 +411,11 @@
               <FilePath>../Core/Src/motor_pid.c</FilePath>
             </File>
             <File>
+              <FileName>dual_motor.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/dual_motor.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_debug.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/motor_debug.c</FilePath>

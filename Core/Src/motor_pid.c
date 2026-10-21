@@ -3,6 +3,7 @@
 #include "motor_config.h"
 #include "motor_speed.h"
 #include "motor_port.h"
+#include "dual_motor.h"
 #include <string.h>
 
 static MotorPidData pid;
@@ -55,6 +56,7 @@ MotorResult MotorPid_SetMode(uint32_t automatic)
   const MotorData *m=Motor_GetData();
   const MotorSpeedData *s=MotorSpeed_Get();
   if (automatic>1U) { return MOTOR_ERR_RANGE; }
+  if (automatic && DualMotor_OwnsOutputs()) { return MOTOR_ERR_STATE; }
   if (!automatic) {
     MotorPid_Cancel(); pid.state=PID_MANUAL; return MOTOR_OK;
   }

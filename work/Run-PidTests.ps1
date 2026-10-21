@@ -5,7 +5,7 @@ $testRoot=Join-Path $PSScriptRoot 'motor_tests'
 $gcc='C:\Program Files\GNU Octave\Octave-11.3.0\mingw64\bin\gcc.exe'
 $env:PATH=(Split-Path $gcc -Parent)+';'+$env:PATH
 $sources=@((Join-Path $testRoot 'test_pid.c'))
-foreach($name in @('motor_speed','motor_control','motor_port','motor_protocol','motor_debug','motor_pid')) {$sources+=Join-Path $projectRoot "Core\Src\$name.c"}
+foreach($name in @('motor_speed','motor_control','motor_port','motor_protocol','motor_debug','motor_pid','dual_motor')) {$sources+=Join-Path $projectRoot "Core\Src\$name.c"}
 $common=@('-std=c99','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter','-O2',('-I'+$testRoot),('-I'+(Join-Path $projectRoot 'Core\Inc')),('-I'+(Join-Path $projectRoot 'USB_DEVICE\App')))
 # These ranges and verification flags apply ONLY to mocked simulation binaries.
 $profile=@('-DMOTOR_PID_PPR_VERIFIED=1','-DMOTOR_PID_PWM_VERIFIED=1','-DMOTOR_PID_RANGE_VERIFIED=1','-DMOTOR_PID_PWM_MIN=20','-DMOTOR_PID_PWM_MAX=90','-DMOTOR_PID_RPM_MIN=100','-DMOTOR_PID_RPM_MAX=3000')
@@ -30,3 +30,4 @@ try {
   if(Test-Path -LiteralPath 'PI_model.csv'){Copy-Item -LiteralPath 'PI_model.csv' -Destination ($case.Name+'_model.csv') -Force}
  }
 } finally {Pop-Location}
+& (Join-Path $PSScriptRoot 'Run-DualMotorTests.ps1')

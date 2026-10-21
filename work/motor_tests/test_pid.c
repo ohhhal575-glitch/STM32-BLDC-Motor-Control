@@ -56,11 +56,11 @@ static void testDirectionAndModes(void)
   command("PWM=50\r\n","ERR PID_ACTIVE");
   command("KI=0.02\n","ERR STATE");
   duty=Motor_GetData()->pwm;
-  command("PID=0\r","OK PID=0 CTRL=MANUAL");
+  command("PID1=0\r","OK PID1=0 CTRL=MANUAL");
   assert(Motor_GetData()->pwm==duty && !MotorPid_Automatic());
   command("PWM=70\n","OK PWM=70");
-  command("RPM=1000\n","OK RPM=1000 CTRL=MANUAL");
-  command("PID=1\n","OK PID=1 CTRL=PID");
+  command("RPM1=1000\n","OK RPM1=1000 CTRL=MANUAL");
+  command("PID1=1\n","OK PID1=1 CTRL=PID");
   assert(Motor_GetData()->pwm==70U);
   for(i=32;i<=55;i++) { tick(i*100U,1500U); }
 #if MOTOR_PID_PWM_DIRECTION<0
@@ -68,7 +68,7 @@ static void testDirectionAndModes(void)
 #else
   assert(Motor_GetData()->pwm<70U);
 #endif
-  command("STATUS\n","CTRL=PID,TARGET_RPM=1000");
+  command("STATUS\n","CTRL=PID,SINGLE_TARGET_RPM=1000");
   assert(strstr(replies,"PID_STATE=ACTIVE") && strstr(replies,"KP=0.020,KI=0.010,KD=0.000"));
   duty=Motor_GetData()->pwm;
   command("STOP\n","OK STOP");
@@ -118,29 +118,29 @@ static void testFaults(void)
 #endif
   setup(); mockGPIOB.CRL=0U; MotorPid_Service(1U);
   assert(Motor_GetData()->fault==MOTOR_FAULT_GPIO && MotorPort_EnableLatch()==1U);
-  setup(); for(i=0;i<200U;i++) { receive("RPM=2000\n"); }
+  setup(); for(i=0;i<200U;i++) { receive("RPM1=2000\n"); }
   CDC_ServiceRx_FS(); assert(Motor_GetData()->fault==MOTOR_FAULT_COMM_OVERFLOW);
   setup(); cdcEchoCount=CDC_ECHO_QUEUE_SIZE-1U; receive("STOP\n");
   CDC_ServiceRx_FS(); assert(!MotorPid_Automatic() && MotorPort_EnableLatch()==1U);
   assert(Motor_GetData()->fault==MOTOR_FAULT_COMM_OVERFLOW);
-  puts("PASS PI: no-new-sample integral freeze, stale/invalid/zero/anomalous feedback, cycle timeout, USB, EN withdrawal, RPM=0, over-range, GPIO, RX overflow");
+  puts("PASS PI: no-new-sample integral freeze, stale/invalid/zero/anomalous feedback, cycle timeout, USB, EN withdrawal, RPM1=0, over-range, GPIO, RX overflow");
 }
 static void testPidProtocol(void)
 {
   resetAll();
-  command("RPM=1500\nKP=0.020\nKI=0.010\n","OK KI=0.010");
-  command("PID=1\n","ERR STATE");
+  command("RPM1=1500\nKP=0.020\nKI=0.010\n","OK KI=0.010");
+  command("PID1=1\n","ERR STATE");
   assert(MotorPort_EnableLatch()==1U && !MotorPid_Automatic());
   begin();
-  command("RPM=99\nRPM=3001\n","ERR RANGE");
-  command("RPM=-1\nRPM=1.0\nKP=nan\nKI=inf\nKD=1e-3\nKP=0.0001\nKP=\nKP=.1\nKP=0.1x\n","ERR INVALID_VALUE");
-  command("KP=1.001\nKI=2\nKD=999999\nPID=2\nPID=01\n","ERR RANGE");
-  command("KP=0.020\rKI=0.010\nKD=0\r\nRPM=1500\n","OK RPM=1500");
+  command("RPM1=99\nRPM1=3001\n","ERR RANGE");
+  command("RPM1=-1\nRPM1=1.0\nKP=nan\nKI=inf\nKD=1e-3\nKP=0.0001\nKP=\nKP=.1\nKP=0.1x\n","ERR INVALID_VALUE");
+  command("KP=1.001\nKI=2\nKD=999999\nPID1=2\nPID1=01\n","ERR RANGE");
+  command("KP=0.020\rKI=0.010\nKD=0\r\nRPM1=1500\n","OK RPM1=1500");
   assert(!MotorPid_Automatic());
-  command("PID=1\n","ERR FEEDBACK_INVALID");
+  command("PID1=1\n","ERR FEEDBACK_INVALID");
   assert(MotorPid_SetGain(0U,NAN)==MOTOR_ERR_RANGE);
   assert(MotorPid_SetGain(1U,INFINITY)==MOTOR_ERR_RANGE);
-  command("PID=0\n","OK PID=0");
+  command("PID1=0\n","OK PID1=0");
   assert(Motor_GetData()->driveEnabled);
   puts("PASS PI protocol: strict decimal/range checks, NaN/Inf rejected, CR/LF/CRLF, targets/gains never enable");
 }
@@ -203,8 +203,8 @@ int main(void)
   assert(!MotorPid_Automatic());
   assert(MotorPort_EnableLatch()==(MOTOR_DEBUG_MODE ? 0U : 1U));
   if(!MotorPid_Calibrated()) {
-    command("PID=1\nRPM=1500\n","ERR CALIBRATION_REQUIRED");
-    command("KP=0.020\nPID=0\n","OK PID=0 CTRL=MANUAL");
+    command("PID1=1\nRPM1=1500\n","ERR CALIBRATION_REQUIRED");
+    command("KP=0.020\nPID1=0\n","OK PID1=0 CTRL=MANUAL");
   }
   puts("PASS PI: shipping calibration lock / NORMAL hardware lock preserved, no implicit start");
 #else

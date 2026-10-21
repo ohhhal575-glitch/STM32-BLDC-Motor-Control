@@ -25,6 +25,7 @@
 #include "motor_protocol.h"
 #include "motor_pid.h"
 #include "motor_control.h"
+#include "dual_motor.h"
 #include <string.h>
 
 /* USER CODE END INCLUDE */
@@ -67,7 +68,7 @@
 
 /* USER CODE BEGIN PRIVATE_DEFINES */
 #define CDC_COMMAND_BUFFER_SIZE  32U
-#define CDC_ECHO_QUEUE_SIZE      1024U
+#define CDC_ECHO_QUEUE_SIZE      2048U
 #define CDC_SPEED_MESSAGE_SIZE   MOTOR_STATUS_CAPACITY
 #define CDC_RX_QUEUE_SIZE 1024U
 /* USER CODE END PRIVATE_DEFINES */
@@ -443,7 +444,9 @@ void CDC_ServiceRx_FS(void)
     /* Reserve the largest possible reply before executing any command.
      * Responses use the existing protected queue; no success without room. */
     if (!cdcRxCount || (CDC_ECHO_QUEUE_SIZE-cdcEchoCount < MOTOR_STATUS_CAPACITY+2U)) {
-      uint8_t pidBlocked=(uint8_t)(cdcRxCount && MotorPid_Automatic());
+      uint8_t pidBlocked=(uint8_t)(cdcRxCount &&
+          (Motor_GetData()->driveEnabled || DualMotor_OwnsOutputs() ||
+           MotorPid_Automatic() || DualMotor_PidAutomatic()));
       __set_PRIMASK(primask);
       /* 闭环时不能因应答背压让排队的STOP无限等待：立即故障撤销EN。 */
       if (pidBlocked) { Motor_RaiseFault(MOTOR_FAULT_COMM_OVERFLOW); }
